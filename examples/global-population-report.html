@@ -1,0 +1,973 @@
+<!-- Synced with @erp/report-ui charts/recipes — do not edit SVG by hand; change report-ui first -->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>全球人口结构变迁 1950–2100</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; transition: background 0.2s; }
+    button { font-family: inherit; }
+  </style>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+  <script>
+    window.onerror = function(msg, url, line, col, err) {
+      document.getElementById("root").innerHTML =
+        '<pre style="color:red;padding:24px;font-size:14px;">Error: ' + msg + '\nLine: ' + line + '\n' + (err && err.stack || '') + '</pre>';
+    };
+  </script>
+  <script type="text/babel" data-type="module">
+    const { useState, createContext, useContext, useEffect } = React;
+
+    // ── tokens (from @erp/report-ui/theme/tokens) ──────────────────────────
+
+    const reportPaletteLight = {
+      foreground: "#141414F0", foregroundSecondary: "#141414BD", foregroundTertiary: "#1414148A", foregroundQuaternary: "#1414145C",
+      editor: "#FCFCFC", chrome: "#F8F8F8", elevated: "#FCFCFC",
+      fillPrimary: "#14141433", fillSecondary: "#14141424", fillTertiary: "#14141414", fillQuaternary: "#1414140F",
+      strokePrimary: "#14141433", strokeSecondary: "#1414141F", strokeTertiary: "#14141414", strokeFocused: "#3685BF",
+      accent: "#3685BF", buttonBackground: "#3685BF", buttonForeground: "#FCFCFC", buttonHoverBackground: "#2E76AB", link: "#3685BF",
+    };
+
+    const reportPaletteDark = {
+      foreground: "#E4E4E4EB", foregroundSecondary: "#E4E4E48D", foregroundTertiary: "#E4E4E45E", foregroundQuaternary: "#E4E4E442",
+      editor: "#181818", chrome: "#141414", elevated: "#181818",
+      fillPrimary: "#E4E4E430", fillSecondary: "#E4E4E41E", fillTertiary: "#E4E4E411", fillQuaternary: "#E4E4E40A",
+      strokePrimary: "#E4E4E433", strokeSecondary: "#E4E4E41F", strokeTertiary: "#E4E4E414", strokeFocused: "#E4E4E4",
+      accent: "#599CE7", buttonBackground: "#599CE7", buttonForeground: "#191c22", buttonHoverBackground: "#6AABE9", link: "#87c3ff",
+    };
+
+    const categoryPaletteLight = { gray: "#1414148A", purple: "#7754D9", green: "#1F8A65", yellow: "#C08532", pink: "#B8448B", blue: "#3685BF", orange: "#DB704B" };
+    const categoryPaletteDark = { gray: "#E4E4E48A", purple: "#9386F2", green: "#3FA266", yellow: "#F1B467", pink: "#B48EAD", blue: "#7BAFE9", orange: "#D08770" };
+
+    const toneColors = {
+      success: "#1F8A65E8", danger: "#C04848E0", warning: "#F0A040E0", info: "#70B0D8E0", neutral: "#8888A8E0",
+    };
+
+    const chartColorSequence = [
+      "#1F8A65E8", "#70B0D8E0", "#5A6CC0F0", "#F0A040E0", "#C06028E0", "#E8C030E0",
+      "#C85898E0", "#F0A088E0", "#7B64B8F0", "#7DCAB0E0", "#8888A8E0", "#2A9A8AE0",
+    ];
+
+    const incomeGroupColors = {
+      High: "#70B0D8E0", "Upper-middle": "#1F8A65E8", "Lower-middle": "#F0A040E0", Low: "#C04848E0",
+    };
+
+    const defaultPyramidCountryColors = ["#C04848E0", "#F0A040E0", "#70B0D8E0", "#5A6CC0F0", "#1F8A65E8", "#C85898E0"];
+    const defaultDividendTimelineColors = ["#C04848E0", "#F0A040E0", "#5A6CC0F0", "#1F8A65E8", "#C85898E0", "#70B0D8E0"];
+
+    function buildTokens(palette, category) {
+      return {
+        bg: { editor: palette.editor, chrome: palette.chrome, elevated: palette.elevated },
+        text: { primary: palette.foreground, secondary: palette.foregroundSecondary, tertiary: palette.foregroundTertiary, quaternary: palette.foregroundQuaternary, link: palette.link, onAccent: palette.buttonForeground },
+        stroke: { primary: palette.strokePrimary, secondary: palette.strokeSecondary, tertiary: palette.strokeTertiary, focused: palette.strokeFocused },
+        fill: { primary: palette.fillPrimary, secondary: palette.fillSecondary, tertiary: palette.fillTertiary, quaternary: palette.fillQuaternary },
+        accent: { primary: palette.accent, control: palette.buttonBackground, controlHover: palette.buttonHoverBackground },
+        category,
+      };
+    }
+
+    const reportTokensLight = buildTokens(reportPaletteLight, categoryPaletteLight);
+    const reportTokensDark = buildTokens(reportPaletteDark, categoryPaletteDark);
+
+    const ThemeContext = createContext(reportTokensLight);
+
+    function useReportTheme() {
+      return useContext(ThemeContext);
+    }
+
+    // ── chart utils ─────────────────────────────────────────────────────────
+
+    const CHART_PAD = { top: 16, right: 12, bottom: 28, left: 50 };
+
+    function seriesColor(series, index) {
+      if (series.tone) return toneColors[series.tone];
+      return chartColorSequence[index % chartColorSequence.length];
+    }
+
+    function computeDomain(series, referenceLines = [], beginAtZero = true, yMin, yMax) {
+      if (yMin != null && yMax != null) return [yMin, yMax];
+      const values = series.flatMap((s) => s.data);
+      referenceLines.forEach((r) => values.push(r.value));
+      if (values.length === 0) return [0, 1];
+      let min = Math.min(...values);
+      let max = Math.max(...values);
+      if (beginAtZero && min > 0) min = 0;
+      if (min === max) max = min + 1;
+      const pad = (max - min) * 0.08;
+      return [yMin ?? min - pad, yMax ?? max + pad];
+    }
+
+    function formatValue(value, suffix = "", prefix = "") {
+      const rounded = Number.isInteger(value) ? String(value) : value.toFixed(1);
+      return `${prefix}${rounded}${suffix}`;
+    }
+
+    // ── primitives ──────────────────────────────────────────────────────────
+
+    function Stack({ children, gap = 12, style }) {
+      return <div style={{ display: "flex", flexDirection: "column", gap, ...style }}>{children}</div>;
+    }
+
+    function Row({ children, gap = 8, align = "center", justify, wrap, style }) {
+      return (
+        <div style={{
+          display: "flex", flexDirection: "row", gap, alignItems: align,
+          justifyContent: justify, flexWrap: wrap ? "wrap" : undefined, ...style,
+        }}>{children}</div>
+      );
+    }
+
+    function Grid({ children, columns, gap = 12, align = "stretch", style }) {
+      const cols = typeof columns === "number" ? `repeat(${columns}, minmax(0, 1fr))` : columns;
+      return <div style={{ display: "grid", gridTemplateColumns: cols, gap, alignItems: align, ...style }}>{children}</div>;
+    }
+
+    function Divider({ style }) {
+      const t = useReportTheme();
+      return <hr style={{ border: "none", borderTop: `1px solid ${t.stroke.tertiary}`, margin: 0, ...style }} />;
+    }
+
+    function H1({ children, style }) {
+      const t = useReportTheme();
+      return <h1 style={{ margin: 0, fontSize: 24, fontWeight: 600, color: t.text.primary, lineHeight: 1.3, ...style }}>{children}</h1>;
+    }
+
+    function H2({ children, style }) {
+      const t = useReportTheme();
+      return <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600, color: t.text.primary, lineHeight: 1.35, ...style }}>{children}</h2>;
+    }
+
+    function Text({ children, tone = "primary", size = "body", weight = "normal", style }) {
+      const t = useReportTheme();
+      const color = t.text[tone];
+      const fontSize = size === "small" ? 12 : 14;
+      const fontWeight = { normal: 400, medium: 500, semibold: 600, bold: 700 }[weight];
+      return <p style={{ margin: 0, color, fontSize, fontWeight, lineHeight: 1.5, ...style }}>{children}</p>;
+    }
+
+    function Card({ children, style }) {
+      const t = useReportTheme();
+      return (
+        <div style={{
+          border: `1px solid ${t.stroke.secondary}`, borderRadius: 8,
+          background: t.bg.elevated, overflow: "hidden", ...style,
+        }}>{children}</div>
+      );
+    }
+
+    function CardHeader({ children, trailing, style }) {
+      const t = useReportTheme();
+      return (
+        <div style={{
+          display: "flex", alignItems: "center", justifyContent: "space-between",
+          minHeight: 32, padding: "6px 12px",
+          borderBottom: `1px solid ${t.stroke.tertiary}`,
+          fontSize: 12, fontWeight: 500, color: t.text.secondary, ...style,
+        }}>
+          <span>{children}</span>
+          {trailing}
+        </div>
+      );
+    }
+
+    function CardBody({ children, style }) {
+      return <div style={{ padding: 12, ...style }}>{children}</div>;
+    }
+
+    function Button({ children, variant = "secondary", disabled, onClick, style }) {
+      const t = useReportTheme();
+      const base = {
+        display: "inline-flex", alignItems: "center", height: 24, padding: "0 10px",
+        fontSize: 12, fontWeight: 500, borderRadius: 6, cursor: disabled ? "not-allowed" : "pointer",
+        border: "1px solid transparent", opacity: disabled ? 0.5 : 1,
+      };
+      const variants = {
+        primary: { background: t.accent.control, color: t.text.onAccent, borderColor: t.accent.control },
+        secondary: { background: t.fill.secondary, color: t.text.primary, borderColor: t.stroke.secondary },
+        ghost: { background: "transparent", color: t.text.secondary, borderColor: "transparent" },
+      };
+      return (
+        <button type="button" disabled={disabled} onClick={onClick}
+          style={{ ...base, ...variants[variant], ...style }}>{children}</button>
+      );
+    }
+
+    function Stat({ value, label, tone, style }) {
+      const t = useReportTheme();
+      const color = tone ? toneColors[tone] : t.text.primary;
+      return (
+        <div style={style}>
+          <div style={{ fontSize: 20, fontWeight: 600, color, fontVariantNumeric: "tabular-nums" }}>{value}</div>
+          <div style={{ fontSize: 11, color: t.text.tertiary, marginTop: 2 }}>{label}</div>
+        </div>
+      );
+    }
+
+    function Table({ headers, rows, columnAlign, framed = true, style }) {
+      const t = useReportTheme();
+      return (
+        <div style={{
+          overflow: "auto",
+          border: framed ? `1px solid ${t.stroke.secondary}` : undefined,
+          borderRadius: framed ? 8 : undefined, ...style,
+        }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+            <thead>
+              <tr>
+                {headers.map((h, i) => (
+                  <th key={i} style={{
+                    textAlign: columnAlign?.[i] ?? "left", padding: "8px 10px", fontWeight: 500,
+                    color: t.text.secondary, borderBottom: `1px solid ${t.stroke.tertiary}`, background: t.fill.quaternary,
+                  }}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, ri) => (
+                <tr key={ri}>
+                  {headers.map((_, ci) => (
+                    <td key={ci} style={{
+                      textAlign: columnAlign?.[ci] ?? "left", padding: "8px 10px",
+                      color: t.text.primary, borderBottom: `1px solid ${t.stroke.tertiary}`,
+                    }}>{row[ci] ?? ""}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    }
+
+    // ── LineChart ───────────────────────────────────────────────────────────
+
+    function LineChart({
+      categories, series, height = 240, fill, valueSuffix, valuePrefix,
+      beginAtZero = true, yMin, yMax, referenceLines = [], showHoverGuide = true, style,
+    }) {
+      const theme = useReportTheme();
+      const [hover, setHover] = useState(null);
+      const w = 600;
+      const h = height;
+      const pad = CHART_PAD;
+      const plotW = w - pad.left - pad.right;
+      const plotH = h - pad.top - pad.bottom;
+      const [y0, y1] = computeDomain(series, referenceLines, beginAtZero, yMin, yMax);
+      const xAt = (i) => pad.left + (categories.length <= 1 ? plotW / 2 : (i / (categories.length - 1)) * plotW);
+      const yAt = (v) => pad.top + plotH - ((v - y0) / (y1 - y0)) * plotH;
+
+      return (
+        <div style={{ width: "100%", maxWidth: w, ...style }}>
+          <svg width="100%" viewBox={`0 0 ${w} ${h}`} style={{ display: "block" }}
+            onMouseLeave={() => setHover(null)}>
+            {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+              const y = pad.top + plotH * t;
+              const val = y1 - (y1 - y0) * t;
+              return (
+                <g key={t}>
+                  <line x1={pad.left} y1={y} x2={pad.left + plotW} y2={y}
+                    stroke={theme.stroke.tertiary} strokeDasharray="2,3" />
+                  <text x={pad.left - 6} y={y + 3} textAnchor="end" fontSize={9} fill={theme.text.tertiary}>
+                    {formatValue(val, valueSuffix, valuePrefix)}
+                  </text>
+                </g>
+              );
+            })}
+            {referenceLines.map((ref, i) => (
+              <g key={i}>
+                <line x1={pad.left} y1={yAt(ref.value)} x2={pad.left + plotW} y2={yAt(ref.value)}
+                  stroke={seriesColor({ name: "", data: [], tone: ref.tone }, 0)}
+                  strokeDasharray="4,4" strokeWidth={1.2} />
+                {ref.label && (
+                  <text x={pad.left + plotW - 2} y={yAt(ref.value) - 4} textAnchor="end" fontSize={8}
+                    fill={seriesColor({ name: "", data: [], tone: ref.tone }, 0)}>{ref.label}</text>
+                )}
+              </g>
+            ))}
+            {series.map((s, si) => {
+              const color = seriesColor(s, si);
+              const points = s.data.map((v, i) => `${xAt(i)},${yAt(v)}`).join(" ");
+              const area = `${xAt(0)},${yAt(y0)} ${points} ${xAt(s.data.length - 1)},${yAt(y0)}`;
+              return (
+                <g key={s.name}>
+                  {fill && <polygon points={area} fill={color} opacity={0.12} />}
+                  <polyline points={points} fill="none" stroke={color} strokeWidth={2} />
+                  {s.data.map((v, i) => (
+                    <circle key={i} cx={xAt(i)} cy={yAt(v)} r={3} fill={color} />
+                  ))}
+                </g>
+              );
+            })}
+            {categories.map((cat, i) => (
+              <text key={cat} x={xAt(i)} y={h - 8} textAnchor="middle" fontSize={9} fill={theme.text.tertiary}>{cat}</text>
+            ))}
+            {showHoverGuide && hover != null && (
+              <line x1={xAt(hover)} y1={pad.top} x2={xAt(hover)} y2={pad.top + plotH}
+                stroke={theme.stroke.primary} opacity={0.5} />
+            )}
+            {categories.map((_, i) => (
+              <rect key={i} x={xAt(i) - plotW / categories.length / 2} y={pad.top}
+                width={plotW / categories.length} height={plotH} fill="transparent"
+                onMouseEnter={() => setHover(i)} />
+            ))}
+          </svg>
+          {series.length > 1 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 8 }}>
+              {series.map((s, i) => (
+                <div key={s.name} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: theme.text.secondary }}>
+                  <span style={{ width: 8, height: 8, borderRadius: 999, background: seriesColor(s, i) }} />
+                  {s.name}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // ── BarChart ────────────────────────────────────────────────────────────
+
+    function BarChart({
+      categories, series, height = 240, horizontal = false,
+      valueSuffix, valuePrefix, beginAtZero = true, yMin, yMax, referenceLines = [], style,
+    }) {
+      const theme = useReportTheme();
+      const w = 600;
+      const h = height;
+      const pad = CHART_PAD;
+      const plotW = w - pad.left - pad.right;
+      const plotH = h - pad.top - pad.bottom;
+      const [v0, v1] = computeDomain(series, referenceLines, beginAtZero, yMin, yMax);
+
+      if (horizontal) {
+        const rowH = plotH / categories.length;
+        const zero = v0 < 0 ? pad.left + (Math.abs(v0) / (v1 - v0)) * plotW : pad.left;
+        return (
+          <div style={{ width: "100%", maxWidth: w, ...style }}>
+            <svg width="100%" viewBox={`0 0 ${w} ${h}`} style={{ display: "block" }}>
+              {categories.map((cat, ci) => {
+                const y = pad.top + ci * rowH + rowH * 0.2;
+                const barH = rowH * 0.6;
+                const val = series[0]?.data[ci] ?? 0;
+                const barW = (Math.abs(val) / (v1 - v0)) * plotW;
+                const x = val >= 0 ? zero : zero - barW;
+                const color = series.length === 1
+                  ? seriesColor({ name: "", data: [] }, ci)
+                  : seriesColor(series[0], 0);
+                return (
+                  <g key={cat}>
+                    <text x={pad.left - 6} y={y + barH / 2 + 3} textAnchor="end" fontSize={9} fill={theme.text.tertiary}>{cat}</text>
+                    <rect x={x} y={y} width={barW} height={barH} fill={color} rx={2} />
+                    <text x={val >= 0 ? x + barW + 4 : x - 4} y={y + barH / 2 + 3}
+                      textAnchor={val >= 0 ? "start" : "end"} fontSize={8} fill={theme.text.secondary}>
+                      {formatValue(val, valueSuffix, valuePrefix)}
+                    </text>
+                  </g>
+                );
+              })}
+              <line x1={zero} y1={pad.top} x2={zero} y2={pad.top + plotH} stroke={theme.stroke.secondary} />
+            </svg>
+          </div>
+        );
+      }
+
+      const groupW = plotW / categories.length;
+      const barW = Math.min(24, (groupW / Math.max(series.length, 1)) * 0.7);
+
+      return (
+        <div style={{ width: "100%", maxWidth: w, ...style }}>
+          <svg width="100%" viewBox={`0 0 ${w} ${h}`} style={{ display: "block" }}>
+            {[0, 0.5, 1].map((t) => {
+              const y = pad.top + plotH * (1 - t);
+              const val = v0 + (v1 - v0) * t;
+              return (
+                <g key={t}>
+                  <line x1={pad.left} y1={y} x2={pad.left + plotW} y2={y}
+                    stroke={theme.stroke.tertiary} strokeDasharray="2,3" />
+                  <text x={pad.left - 6} y={y + 3} textAnchor="end" fontSize={9} fill={theme.text.tertiary}>
+                    {formatValue(val, valueSuffix, valuePrefix)}
+                  </text>
+                </g>
+              );
+            })}
+            {categories.map((cat, ci) => {
+              const gx = pad.left + ci * groupW + groupW / 2;
+              return (
+                <g key={cat}>
+                  {series.map((s, si) => {
+                    const val = s.data[ci] ?? 0;
+                    const barH = ((val - v0) / (v1 - v0)) * plotH;
+                    const x = gx - (series.length * barW) / 2 + si * barW;
+                    const y = pad.top + plotH - barH;
+                    const color = series.length === 1 ? seriesColor({ name: "", data: [] }, ci) : seriesColor(s, si);
+                    return <rect key={s.name} x={x} y={y} width={barW - 2} height={barH} fill={color} rx={2} />;
+                  })}
+                  <text x={gx} y={h - 8} textAnchor="middle" fontSize={9} fill={theme.text.tertiary}>{cat}</text>
+                </g>
+              );
+            })}
+          </svg>
+          {series.length > 1 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 8 }}>
+              {series.map((s, i) => (
+                <div key={s.name} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: theme.text.secondary }}>
+                  <span style={{ width: 8, height: 8, borderRadius: 999, background: seriesColor(s, i) }} />
+                  {s.name}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // ── recipes ─────────────────────────────────────────────────────────────
+
+    const DEFAULT_AGE_GROUPS = [
+      "0-4", "5-9", "10-14", "15-19", "20-24", "25-29", "30-34", "35-39",
+      "40-44", "45-49", "50-54", "55-59", "60-64", "65-69", "70-74", "75-79",
+      "80-84", "85+",
+    ];
+
+    function PopulationPyramid({ data, country, color, ageGroups = DEFAULT_AGE_GROUPS, maxVal = 8, style }) {
+      const theme = useReportTheme();
+      const barH = 11;
+      const gap = 2;
+      const w = 200;
+      const h = ageGroups.length * (barH + gap);
+      const midX = w / 2;
+
+      return (
+        <div style={{ textAlign: "center", ...style }}>
+          <Text weight="medium" style={{ color, fontSize: 11, marginBottom: 4 }}>{country}</Text>
+          <svg width={w} height={h + 12} style={{ display: "block", margin: "0 auto" }}>
+            {ageGroups.map((age, i) => {
+              const y = i * (barH + gap);
+              const maleW = ((data.male[i] ?? 0) / maxVal) * (midX - 18);
+              const femaleW = ((data.female[i] ?? 0) / maxVal) * (midX - 18);
+              return (
+                <g key={age}>
+                  <rect x={midX - 18 - maleW} y={y} width={maleW} height={barH} fill={color} opacity={0.7} rx={1} />
+                  <rect x={midX + 18} y={y} width={femaleW} height={barH} fill={color} opacity={0.4} rx={1} />
+                  <text x={midX} y={y + barH - 2} textAnchor="middle" fontSize={7} fill={theme.text.tertiary}>{age}</text>
+                </g>
+              );
+            })}
+            <text x={midX - 50} y={h + 10} textAnchor="middle" fontSize={8} fill={theme.text.secondary}>男</text>
+            <text x={midX + 50} y={h + 10} textAnchor="middle" fontSize={8} fill={theme.text.secondary}>女</text>
+          </svg>
+        </div>
+      );
+    }
+
+    const DEFAULT_SHOW_LABEL = (d) =>
+      Boolean(d.highlight || d.y > 5 || d.id === "China" || d.id === "S.Korea" || d.id === "Niger");
+
+    function ScatterPlot({
+      data, groupColors, groupLabels, xLabel, yLabel,
+      xMax = 100, yMax = 7.5, referenceLine,
+      showLabel = DEFAULT_SHOW_LABEL, width = 600, height = 360, style,
+    }) {
+      const theme = useReportTheme();
+      const pad = { top: 20, right: 20, bottom: 40, left: 50 };
+      const plotW = width - pad.left - pad.right;
+      const plotH = height - pad.top - pad.bottom;
+      const xScale = (v) => pad.left + (v / xMax) * plotW;
+      const yScale = (v) => pad.top + plotH - (v / yMax) * plotH;
+      const refColor = referenceLine?.color ?? toneColors.danger;
+      const groupOrder = Object.keys(groupLabels);
+
+      return (
+        <div style={{ width: "100%", maxWidth: width, ...style }}>
+          <svg width="100%" viewBox={`0 0 ${width} ${height}`} style={{ display: "block" }}>
+            {[0, 20, 40, 60, 80, 100].filter((v) => v <= xMax).map((v) => (
+              <g key={`x${v}`}>
+                <line x1={xScale(v)} y1={pad.top} x2={xScale(v)} y2={pad.top + plotH}
+                  stroke={theme.stroke.tertiary} strokeDasharray="2,3" />
+                <text x={xScale(v)} y={height - 8} textAnchor="middle" fontSize={9} fill={theme.text.tertiary}>{v}%</text>
+              </g>
+            ))}
+            {Array.from({ length: Math.ceil(yMax) + 1 }, (_, v) => v).map((v) => (
+              <g key={`y${v}`}>
+                <line x1={pad.left} y1={yScale(v)} x2={pad.left + plotW} y2={yScale(v)}
+                  stroke={theme.stroke.tertiary} strokeDasharray="2,3" />
+                <text x={pad.left - 8} y={yScale(v) + 3} textAnchor="end" fontSize={9} fill={theme.text.tertiary}>{v}</text>
+              </g>
+            ))}
+            {referenceLine && (
+              <>
+                <line x1={pad.left} y1={yScale(referenceLine.value)} x2={pad.left + plotW} y2={yScale(referenceLine.value)}
+                  stroke={refColor} strokeDasharray="4,4" strokeWidth={1.5} />
+                <text x={pad.left + plotW - 2} y={yScale(referenceLine.value) - 4} textAnchor="end"
+                  fontSize={8} fill={refColor}>{referenceLine.label}</text>
+              </>
+            )}
+            {data.map((d) => (
+              <g key={d.id}>
+                <circle cx={xScale(d.x)} cy={yScale(d.y)} r={d.highlight ? 6 : 4}
+                  fill={groupColors[d.group] ?? groupColors[groupOrder[0]]}
+                  opacity={0.85}
+                  stroke={d.highlight ? theme.text.primary : "none"}
+                  strokeWidth={d.highlight ? 1.5 : 0} />
+                {showLabel(d) && (
+                  <text x={xScale(d.x) + 6} y={yScale(d.y) + 3} fontSize={8} fill={theme.text.secondary}>{d.label}</text>
+                )}
+              </g>
+            ))}
+            <text x={width / 2} y={height - 1} textAnchor="middle" fontSize={10} fill={theme.text.secondary}>{xLabel}</text>
+            <text x={12} y={height / 2} textAnchor="middle" fontSize={10} fill={theme.text.secondary}
+              transform={`rotate(-90, 12, ${height / 2})`}>{yLabel}</text>
+            {groupOrder.map((group, i) => (
+              <g key={group} transform={`translate(${pad.left + 10 + i * 120}, ${pad.top + 5})`}>
+                <circle cx={0} cy={0} r={4} fill={groupColors[group]} />
+                <text x={8} y={4} fontSize={8} fill={theme.text.secondary}>{groupLabels[group]}</text>
+              </g>
+            ))}
+          </svg>
+        </div>
+      );
+    }
+
+    function computeDividendWindow(years, shares, threshold = 65) {
+      let startIdx = -1;
+      let endIdx = -1;
+      for (let i = 0; i < shares.length; i++) {
+        if (shares[i] >= threshold && startIdx === -1) startIdx = i;
+        if (shares[i] < threshold && startIdx !== -1 && endIdx === -1) endIdx = i;
+      }
+      if (startIdx === -1) return null;
+      return { start: years[startIdx], end: endIdx === -1 ? "2100+" : years[endIdx] };
+    }
+
+    const DEFAULT_YEAR_TICKS = ["1950", "1970", "1990", "2010", "2030", "2050", "2070", "2090"];
+
+    function DividendTimeline({
+      rows, yearTicks = DEFAULT_YEAR_TICKS,
+      caption = "劳动年龄人口（15–64 岁）占比 > 65% = 人口红利窗口期",
+      yearMin = 1950, yearMax = 2100, width = 580, height = 180, style,
+    }) {
+      const theme = useReportTheme();
+      const pad = { left: 70, right: 20, top: 15, bottom: 30 };
+      const plotW = width - pad.left - pad.right;
+      const rowH = 22;
+
+      const yearToX = (year) => {
+        const y = parseInt(year, 10);
+        return pad.left + ((y - yearMin) / (yearMax - yearMin)) * plotW;
+      };
+
+      return (
+        <div style={{ width: "100%", maxWidth: width, ...style }}>
+          <svg width="100%" viewBox={`0 0 ${width} ${height}`} style={{ display: "block" }}>
+            {yearTicks.map((yr) => (
+              <g key={yr}>
+                <line x1={yearToX(yr)} y1={pad.top} x2={yearToX(yr)} y2={height - pad.bottom}
+                  stroke={theme.stroke.tertiary} strokeDasharray="2,3" />
+                <text x={yearToX(yr)} y={height - 12} textAnchor="middle" fontSize={8} fill={theme.text.tertiary}>{yr}</text>
+              </g>
+            ))}
+            {rows.map((row, i) => {
+              const y = pad.top + i * rowH;
+              const color = row.color ?? defaultDividendTimelineColors[i % defaultDividendTimelineColors.length];
+              const win = row.window;
+              return (
+                <g key={row.label}>
+                  <text x={pad.left - 8} y={y + 12} textAnchor="end" fontSize={9} fill={theme.text.secondary}>{row.label}</text>
+                  <line x1={pad.left} y1={y + 8} x2={pad.left + plotW} y2={y + 8} stroke={theme.stroke.tertiary} />
+                  {win && (
+                    <>
+                      <rect
+                        x={yearToX(win.start)}
+                        y={y + 2}
+                        width={yearToX(win.end === "2100+" ? "2100" : win.end) - yearToX(win.start)}
+                        height={12}
+                        fill={color}
+                        opacity={0.6}
+                        rx={3}
+                      />
+                      <text x={yearToX(win.start) + 3} y={y + 11} fontSize={7} fill={theme.text.primary}>{win.start}</text>
+                      <text x={yearToX(win.end === "2100+" ? "2100" : win.end) - 3} y={y + 11}
+                        textAnchor="end" fontSize={7} fill={theme.text.primary}>{win.end}</text>
+                    </>
+                  )}
+                </g>
+              );
+            })}
+            <text x={width / 2} y={height - 1} textAnchor="middle" fontSize={9} fill={theme.text.tertiary}>{caption}</text>
+          </svg>
+        </div>
+      );
+    }
+
+    // ── data ────────────────────────────────────────────────────────────────
+
+    const PYRAMID_DATA = {
+      "1950": {
+        中国: { male: [6.8,5.6,5.0,4.5,4.0,3.5,3.0,2.6,2.2,1.8,1.5,1.2,0.9,0.6,0.4,0.2,0.1,0.0], female: [6.4,5.3,4.7,4.3,3.9,3.4,2.9,2.5,2.1,1.7,1.4,1.1,0.8,0.6,0.3,0.2,0.1,0.0] },
+        印度: { male: [7.2,6.0,5.2,4.6,4.0,3.5,3.0,2.6,2.2,1.8,1.4,1.1,0.8,0.5,0.3,0.2,0.1,0.0], female: [6.8,5.7,4.9,4.3,3.8,3.3,2.9,2.5,2.1,1.7,1.3,1.0,0.7,0.5,0.3,0.1,0.1,0.0] },
+        美国: { male: [5.4,4.4,3.8,3.5,3.8,4.0,3.9,3.7,3.5,3.2,2.8,2.3,1.9,1.5,1.1,0.7,0.3,0.1], female: [5.2,4.2,3.6,3.4,3.7,3.9,3.8,3.6,3.4,3.1,2.7,2.3,1.9,1.5,1.1,0.8,0.4,0.2] },
+        日本: { male: [6.5,5.8,5.5,5.2,4.8,4.0,3.2,2.5,2.8,2.6,2.2,1.7,1.3,1.0,0.6,0.3,0.1,0.0], female: [6.2,5.5,5.2,5.0,4.7,4.0,3.1,2.5,2.7,2.5,2.2,1.8,1.4,1.0,0.7,0.4,0.2,0.1] },
+      },
+      "2024": {
+        中国: { male: [2.2,2.6,2.8,3.0,3.2,3.4,3.6,3.8,4.2,4.5,4.2,3.8,3.5,3.0,2.2,1.3,0.7,0.3], female: [2.0,2.4,2.6,2.8,3.0,3.2,3.4,3.6,4.0,4.3,4.0,3.6,3.3,2.8,2.1,1.4,0.8,0.4] },
+        印度: { male: [4.4,4.5,4.6,4.7,4.6,4.4,4.1,3.7,3.3,2.9,2.5,2.1,1.7,1.3,0.9,0.6,0.3,0.1], female: [4.0,4.2,4.3,4.4,4.3,4.1,3.8,3.5,3.1,2.7,2.3,1.9,1.6,1.2,0.8,0.5,0.3,0.1] },
+        美国: { male: [2.9,3.0,3.1,3.1,3.3,3.4,3.3,3.2,3.1,3.2,3.3,3.2,3.1,2.8,2.2,1.6,1.0,0.5], female: [2.8,2.9,3.0,3.0,3.2,3.3,3.2,3.1,3.0,3.1,3.2,3.2,3.2,3.0,2.5,1.9,1.3,0.8] },
+        日本: { male: [1.9,2.0,2.2,2.3,2.5,2.7,3.0,3.1,3.0,3.2,3.4,3.5,3.6,3.8,3.4,2.8,1.9,1.1], female: [1.8,1.9,2.1,2.2,2.4,2.5,2.8,2.9,2.9,3.0,3.2,3.3,3.5,3.8,3.6,3.2,2.6,1.8] },
+      },
+      "2050": {
+        中国: { male: [1.8,1.9,2.0,2.1,2.2,2.3,2.5,2.7,2.9,3.1,3.3,3.5,3.8,3.6,3.2,2.7,2.0,1.2], female: [1.7,1.8,1.9,2.0,2.1,2.2,2.3,2.5,2.7,2.9,3.1,3.3,3.6,3.5,3.2,2.9,2.4,1.8] },
+        印度: { male: [3.3,3.4,3.5,3.7,3.8,3.9,4.0,4.0,3.9,3.7,3.4,3.0,2.5,2.0,1.5,1.0,0.5,0.2], female: [3.1,3.2,3.3,3.5,3.6,3.7,3.8,3.8,3.7,3.5,3.2,2.8,2.4,1.9,1.4,1.0,0.6,0.3] },
+        美国: { male: [2.8,2.8,2.9,2.9,3.0,3.0,3.1,3.1,3.1,3.0,3.0,3.0,2.9,2.8,2.5,2.1,1.5,0.8], female: [2.7,2.7,2.8,2.8,2.9,2.9,3.0,3.0,3.0,2.9,2.9,3.0,3.0,2.9,2.7,2.4,1.9,1.3] },
+        日本: { male: [1.7,1.7,1.8,1.8,1.9,2.0,2.1,2.2,2.3,2.4,2.6,2.8,2.9,3.0,3.2,3.3,2.9,2.2], female: [1.6,1.6,1.7,1.7,1.8,1.9,2.0,2.1,2.2,2.3,2.4,2.6,2.8,3.0,3.2,3.5,3.4,3.2] },
+      },
+    };
+
+    const PYRAMID_YEARS = Object.keys(PYRAMID_DATA);
+    const PYRAMID_COUNTRIES = ["中国", "印度", "美国", "日本"];
+    const PYRAMID_COLORS = {
+      中国: defaultPyramidCountryColors[0],
+      印度: defaultPyramidCountryColors[1],
+      美国: defaultPyramidCountryColors[2],
+      日本: defaultPyramidCountryColors[3],
+    };
+
+    const AGING_YEARS = ["1950","1960","1970","1980","1990","2000","2010","2020","2024","2030","2040","2050","2060","2070","2080","2090","2100"];
+    const AGING_DATA = {
+      日本: [4.9,5.7,7.1,9.1,12.0,17.2,23.0,28.4,29.9,31.2,35.3,37.5,38.1,37.8,37.2,36.5,35.8],
+      中国: [4.5,4.0,3.9,4.7,5.6,7.0,8.4,12.0,14.3,18.2,24.8,30.1,33.5,34.2,34.0,33.5,33.0],
+      美国: [8.1,9.2,9.8,11.3,12.5,12.4,13.0,16.6,18.0,20.5,21.8,22.5,23.0,23.5,23.8,23.5,23.2],
+      印度: [3.1,3.2,3.3,3.5,3.8,4.4,5.1,6.6,7.2,8.8,11.5,14.8,18.2,21.5,24.0,26.0,27.5],
+    };
+
+    const SCATTER_DATA = [
+      { id: "Japan", label: "日本", x: 92, y: 1.2, group: "High" },
+      { id: "S.Korea", label: "韩国", x: 81, y: 0.7, group: "High" },
+      { id: "Israel", label: "以色列", x: 93, y: 2.9, group: "High", highlight: true },
+      { id: "China", label: "中国", x: 65, y: 1.0, group: "Upper-middle" },
+      { id: "India", label: "印度", x: 36, y: 2.0, group: "Lower-middle" },
+      { id: "Nigeria", label: "尼日利亚", x: 54, y: 5.1, group: "Lower-middle" },
+      { id: "Niger", label: "尼日尔", x: 17, y: 6.7, group: "Low" },
+    ];
+
+    const INCOME_ZH = {
+      High: "高收入", "Upper-middle": "中高收入", "Lower-middle": "中低收入", Low: "低收入",
+    };
+
+    const DIVIDEND_YEARS = AGING_YEARS;
+    const WORKING_AGE = {
+      中国: [59.2,56.5,56.8,61.5,66.7,68.5,72.6,70.3,68.8,65.5,60.2,56.5,53.8,53.5,54.0,54.5,55.0],
+      印度: [57.0,55.5,55.8,57.0,59.0,61.5,65.0,67.8,68.5,69.5,69.8,68.0,65.5,63.0,61.0,59.5,58.5],
+      日本: [59.6,64.1,68.8,67.3,69.5,68.0,63.8,59.2,58.5,57.5,54.0,51.5,51.0,51.5,52.5,53.0,53.5],
+      巴西: [55.0,54.0,55.5,57.5,60.8,64.5,67.8,69.5,69.0,68.0,65.5,62.0,58.5,56.5,56.0,56.5,57.0],
+      尼日利亚: [55.0,53.5,52.0,51.5,51.5,52.0,53.0,53.8,54.0,54.5,55.5,57.5,60.0,62.5,64.5,65.0,64.5],
+      美国: [65.0,60.0,62.0,66.0,66.0,66.2,66.8,64.8,64.0,63.0,61.5,60.5,60.0,59.5,59.5,60.0,60.0],
+    };
+
+    const DIVIDEND_LABELS = {
+      中国: "中国", 印度: "印度", 日本: "日本", 巴西: "巴西", 尼日利亚: "尼日利亚", 美国: "美国",
+    };
+
+    const REGIONAL_GROWTH = [
+      { region: "撒哈拉以南非洲", value: 880 },
+      { region: "南亚", value: 340 },
+      { region: "中东北非", value: 190 },
+      { region: "东南亚", value: 95 },
+      { region: "北美", value: 55 },
+      { region: "拉丁美洲", value: 35 },
+      { region: "大洋洲", value: 18 },
+      { region: "中亚", value: 25 },
+      { region: "欧洲", value: -35 },
+      { region: "东亚", value: -210 },
+    ];
+
+    // ── report ──────────────────────────────────────────────────────────────
+
+    function ThemeToggle({ mode, onToggle }) {
+      const t = useReportTheme();
+      return (
+        <button type="button" onClick={onToggle} style={{
+          position: "fixed", top: 12, right: 12, zIndex: 100,
+          display: "inline-flex", alignItems: "center", gap: 6,
+          height: 28, padding: "0 12px", fontSize: 12, fontWeight: 500,
+          borderRadius: 6, cursor: "pointer",
+          background: t.fill.secondary, color: t.text.primary,
+          border: `1px solid ${t.stroke.secondary}`,
+        }}>
+          {mode === "light" ? "切换深色" : "切换浅色"}
+        </button>
+      );
+    }
+
+    function PopulationReport() {
+      const [selectedYear, setSelectedYear] = useState("2024");
+
+      const dividendRows = ["中国", "印度", "日本", "巴西", "尼日利亚", "美国"].map((key) => ({
+        label: DIVIDEND_LABELS[key],
+        window: computeDividendWindow(DIVIDEND_YEARS, WORKING_AGE[key]),
+      }));
+
+      return (
+        <Stack gap={24} style={{ padding: 24, maxWidth: 900, margin: "0 auto" }}>
+          <div>
+            <H1>全球人口结构变迁 1950–2100</H1>
+            <Text tone="secondary" style={{ marginTop: 4 }}>
+              基于联合国《世界人口展望 2024》（第 28 版）— 中等变体预测
+            </Text>
+          </div>
+
+          <Card>
+            <CardHeader>数据来源与预测方法论</CardHeader>
+            <CardBody>
+              <Stack gap={8}>
+                <Row gap={16} wrap>
+                  <Stat label="数据来源" value="联合国 DESA 人口司" />
+                  <Stat label="版本" value="WPP 2024（2024.7）" />
+                  <Stat label="覆盖范围" value="237 个国家/地区" />
+                  <Stat label="时间跨度" value="1950 – 2100" />
+                </Row>
+                <Divider />
+                <Text tone="secondary" size="small">
+                  预测方法：队列要素人口预测法（CCMPP）。所有数据均为概率预测的中等（中位数）变体。
+                </Text>
+              </Stack>
+            </CardBody>
+          </Card>
+
+          <Divider />
+
+          <div>
+            <H2>1. 人口金字塔对比</H2>
+            <Text tone="secondary" size="small" style={{ marginBottom: 12 }}>
+              年龄-性别结构展示从「金字塔型」到「倒金字塔型」的结构性转变
+            </Text>
+            <Row gap={6} wrap style={{ marginBottom: 12 }}>
+              {PYRAMID_YEARS.map((yr) => (
+                <Button key={yr} variant={selectedYear === yr ? "primary" : "ghost"} onClick={() => setSelectedYear(yr)}>
+                  {yr}
+                </Button>
+              ))}
+            </Row>
+            <Card>
+              <CardBody>
+                <Grid columns={4} gap={8}>
+                  {PYRAMID_COUNTRIES.map((c) => (
+                    <PopulationPyramid
+                      key={c}
+                      data={PYRAMID_DATA[selectedYear][c]}
+                      country={c}
+                      color={PYRAMID_COLORS[c]}
+                    />
+                  ))}
+                </Grid>
+                <Text tone="tertiary" size="small" style={{ marginTop: 8, textAlign: "center" }}>
+                  柱长表示占总人口百分比。左 = 男性，右 = 女性。来源：UN WPP 2024。
+                </Text>
+              </CardBody>
+            </Card>
+          </div>
+
+          <Divider />
+
+          <div>
+            <H2>2. 老龄化率趋势：65 岁以上人口占比</H2>
+            <Text tone="secondary" size="small" style={{ marginBottom: 12 }}>
+              各国 65 岁及以上人口占总人口比例 — 标注关键老龄化阈值
+            </Text>
+            <Card>
+              <CardBody>
+                <LineChart
+                  categories={AGING_YEARS}
+                  series={Object.entries(AGING_DATA).map(([name, data]) => ({ name, data }))}
+                  height={320}
+                  valueSuffix="%"
+                  referenceLines={[
+                    { value: 7, label: "老龄化（7%）", tone: "warning" },
+                    { value: 14, label: "老年化（14%）", tone: "warning" },
+                    { value: 21, label: "超老龄（21%）", tone: "danger" },
+                  ]}
+                />
+              </CardBody>
+            </Card>
+            <Card style={{ marginTop: 12 }}>
+              <CardHeader>关键转折点</CardHeader>
+              <CardBody>
+                <Table
+                  headers={["国家", "进入老龄化 (7%)", "进入深度老龄化 (14%)", "进入超老龄化 (21%)", "备注"]}
+                  rows={[
+                    ["日本", "1970", "1994", "2007", "全球最早进入超老龄化"],
+                    ["中国", "2001", "~2024", "~2035", "7%→14% 仅约 23 年"],
+                    ["美国", "1944", "2013", "~2035", "7%→14% 用时 69 年，速度较缓"],
+                    ["印度", "~2028", "~2050", "~2065", "人口红利尚在，老龄化起步晚"],
+                  ]}
+                />
+              </CardBody>
+            </Card>
+          </div>
+
+          <Divider />
+
+          <div>
+            <H2>3. 生育率 vs 城市化率（2024）</H2>
+            <Text tone="secondary" size="small" style={{ marginBottom: 12 }}>
+              两者呈显著负相关（r ≈ -0.72）。异常值：以色列高收入但保持高生育率。
+            </Text>
+            <Card>
+              <CardBody>
+                <ScatterPlot
+                  data={SCATTER_DATA}
+                  groupColors={incomeGroupColors}
+                  groupLabels={INCOME_ZH}
+                  xLabel="城市化率（%）"
+                  yLabel="总和生育率（孩/妇）"
+                  referenceLine={{ value: 2.1, label: "更替水平：2.1" }}
+                />
+              </CardBody>
+            </Card>
+            <Text tone="secondary" size="small" style={{ marginTop: 12 }}>
+              <strong>异常值：</strong>以色列（TFR 2.9）是高收入国家中唯一保持高于更替水平生育率的，与宗教文化及政策有关；韩国（TFR 0.7）全球最低，受深层社会结构性压力影响；尼日尔（TFR 6.7）为典型的低收入国家高生育模式。
+            </Text>
+          </div>
+
+          <Divider />
+
+          <div>
+            <H2>4. 人口红利窗口期</H2>
+            <Text tone="secondary" size="small" style={{ marginBottom: 12 }}>
+              劳动年龄人口（15–64 岁）占比超过 65% 的时期 — 有限的经济增长机遇窗口
+            </Text>
+            <Card>
+              <CardBody>
+                <DividendTimeline rows={dividendRows} />
+              </CardBody>
+            </Card>
+            <Card style={{ marginTop: 12 }}>
+              <CardBody>
+                <LineChart
+                  categories={DIVIDEND_YEARS}
+                  series={[
+                    { name: "中国", data: WORKING_AGE.中国 },
+                    { name: "印度", data: WORKING_AGE.印度 },
+                    { name: "日本", data: WORKING_AGE.日本 },
+                    { name: "尼日利亚", data: WORKING_AGE.尼日利亚 },
+                  ]}
+                  height={240}
+                  valueSuffix="%"
+                  referenceLines={[{ value: 65, label: "红利阈值（65%）", tone: "info" }]}
+                  beginAtZero={false}
+                  yMin={45}
+                  yMax={75}
+                />
+              </CardBody>
+            </Card>
+            <Card style={{ marginTop: 12 }}>
+              <CardHeader>窗口期明细</CardHeader>
+              <CardBody>
+                <Table
+                  headers={["国家", "窗口开启", "窗口关闭", "持续时长", "当前状态"]}
+                  rows={[
+                    ["日本", "~1964", "~2000", "约 36 年", "已关闭，劳动力占比持续下降"],
+                    ["美国", "~1960", "~2010", "约 50 年", "已关闭，移民部分补偿"],
+                    ["中国", "~1990", "~2030", "约 40 年", "即将关闭，窗口收窄中"],
+                    ["印度", "~2010", "~2050", "约 40 年", "正处于窗口期，红利释放中"],
+                    ["巴西", "~1970", "~2035", "约 65 年", "窗口末期"],
+                  ]}
+                />
+              </CardBody>
+            </Card>
+          </div>
+
+          <Divider />
+
+          <div>
+            <H2>5. 区域人口增长贡献（2024–2050）</H2>
+            <Text tone="secondary" size="small" style={{ marginBottom: 12 }}>
+              2024–2050 年全球新增人口约 18 亿中，撒哈拉以南非洲贡献超过 8.8 亿（49%），成为全球人口增长的唯一主引擎。而东亚将减少约 2.1 亿人口，主要受中日韩低生育率驱动。
+            </Text>
+            <Card>
+              <CardBody>
+                <BarChart
+                  categories={REGIONAL_GROWTH.map((r) => r.region)}
+                  series={[{ name: "净变化（百万人）", data: REGIONAL_GROWTH.map((r) => r.value) }]}
+                  height={300}
+                  horizontal
+                  valueSuffix="M"
+                />
+              </CardBody>
+            </Card>
+            <Row gap={12} wrap style={{ marginTop: 12 }}>
+              <Stat label="全球净增长 2024–2050" value="+18 亿" tone="info" />
+              <Stat label="非洲贡献占比" value="约 49%" tone="warning" />
+              <Stat label="东亚人口减少" value="-2.1 亿" tone="danger" />
+              <Stat label="全球人口峰值年份" value="约 2084" />
+            </Row>
+          </div>
+
+          <Divider />
+
+          <div>
+            <H2>6. 核心洞察</H2>
+            <Grid columns={2} gap={12}>
+              <Card>
+                <CardHeader>老龄化速度分化</CardHeader>
+                <CardBody>
+                  <Text size="small">日本用 36 年（1970→2006）从 7% 老龄化迈入 21% 超老龄化；中国预计仅需约 34 年（2001→2035）。而印度到 2050 年才刚跨过 14% 深度老龄化线，「未富先老」与「未老先富」的分化将重塑全球经济格局。</Text>
+                </CardBody>
+              </Card>
+              <Card>
+                <CardHeader>生育率与城市化的非线性关系</CardHeader>
+                <CardBody>
+                  <Text size="small">城市化率超过 70% 后，生育率普遍低于更替水平（2.1）。但以色列是唯一例外——在 93% 的城市化率下仍维持 2.9 的高生育率，说明文化与政策因素可以打破这一「铁律」。</Text>
+                </CardBody>
+              </Card>
+              <Card>
+                <CardHeader>人口红利窗口转移</CardHeader>
+                <CardBody>
+                  <Text size="small">全球人口红利正从东亚向南亚/非洲转移。中国的窗口将于 ~2030 年关闭，印度正处于释放期（2010–2050）。能否将人口红利转化为经济增长，取决于教育、就业和制度建设。</Text>
+                </CardBody>
+              </Card>
+              <Card>
+                <CardHeader>区域增长极度集中</CardHeader>
+                <CardBody>
+                  <Text size="small">2024–2050 年全球新增人口中，仅撒哈拉以南非洲和南亚就贡献了约 68%。同期欧美人口几近零增长，东亚显著萎缩。全球人口重心正加速南移。</Text>
+                </CardBody>
+              </Card>
+            </Grid>
+          </div>
+
+          <Text tone="quaternary" size="small" style={{ textAlign: "center", marginTop: 12 }}>
+            数据来源：United Nations, Department of Economic and Social Affairs, Population Division (2024). World Population Prospects 2024 Revision, medium variant.
+            本报告遵循 @erp/report-ui 规范。
+          </Text>
+        </Stack>
+      );
+    }
+
+    function App() {
+      const [mode, setMode] = useState("light");
+      const theme = mode === "light" ? reportTokensLight : reportTokensDark;
+
+      useEffect(() => {
+        document.body.style.background = theme.bg.editor;
+        document.body.style.color = theme.text.primary;
+      }, [theme]);
+
+      return (
+        <ThemeContext.Provider value={theme}>
+          <ThemeToggle mode={mode} onToggle={() => setMode(mode === "light" ? "dark" : "light")} />
+          <PopulationReport />
+        </ThemeContext.Provider>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById("root"));
+    root.render(<App />);
+  </script>
+</body>
+</html>

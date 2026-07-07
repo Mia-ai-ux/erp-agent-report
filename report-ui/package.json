@@ -1,0 +1,17 @@
+{
+  "name": "@erp/report-ui",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ERP Agent report UI — flat minimal SVG charts for standardized agent reports",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "sideEffects": false,
+  "peerDependencies": {
+    "react": "^18.0.0",
+    "react-dom": "^18.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.0",
+    "typescript": "^5.4.0"
+  }
+}
